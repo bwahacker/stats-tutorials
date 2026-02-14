@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sampling Accuracy Visualization</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Helvetica Neue', Arial, sans-serif;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    h1 {
+      font-size: 24px;
+      margin-bottom: 8px;
+      color: #fff;
+    }
+    .subtitle {
+      font-size: 14px;
+      color: #888;
+      margin-bottom: 20px;
+      text-align: center;
+      max-width: 700px;
+    }
+    .controls {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .controls label {
+      font-size: 14px;
+      color: #aaa;
+    }
+    .controls input[type="range"] {
+      width: 400px;
+      accent-color: #4fc3f7;
+    }
+    .sample-size-display {
+      font-size: 20px;
+      font-weight: bold;
+      color: #4fc3f7;
+      min-width: 170px;
+      text-align: center;
+    }
+    button {
+      padding: 8px 20px;
+      background: #4fc3f7;
+      color: #1a1a2e;
+      border: none;
+      border-radius: 4px;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:hover { background: #81d4fa; }
+    button.animate-btn { background: #ff8a65; }
+    button.animate-btn:hover { background: #ffab91; }
+    .stats-bar {
+      display: flex;
+      gap: 32px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .stat-box {
+      text-align: center;
+      min-width: 140px;
+    }
+    .stat-label {
+      font-size: 11px;
+      color: #888;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .stat-value {
+      font-size: 28px;
+      font-weight: bold;
+      color: #fff;
+    }
+    .stat-value.accuracy {
+      transition: color 0.3s;
+    }
+    .panels {
+      display: flex;
+      gap: 24px;
+      width: 100%;
+      max-width: 1400px;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .panel {
+      background: #16213e;
+      border-radius: 8px;
+      padding: 20px;
+      width: 600px;
+      flex-shrink: 0;
+    }
+    .panel h2 {
+      font-size: 14px;
+      color: #888;
+      margin-bottom: 12px;
+      text-align: center;
+    }
+    #dot-grid {
+      display: grid;
+      grid-template-columns: repeat(32, 1fr);
+      gap: 1px;
+      width: 100%;
+      aspect-ratio: 1;
+    }
+    .dot {
+      aspect-ratio: 1;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 5.5px;
+      font-weight: bold;
+      color: #555;
+      background: #222;
+      transition: background 0.15s, color 0.15s;
+    }
+    .dot.sampled {
+      background: #4fc3f7;
+      color: #1a1a2e;
+    }
+    .axis text { fill: #888; font-size: 12px; }
+    .axis line, .axis path { stroke: #444; }
+    .threshold-label {
+      font-size: 12px;
+      fill: #ff8a65;
+    }
+    .cursor-label {
+      font-size: 13px;
+      font-weight: bold;
+      pointer-events: none;
+    }
+    .cursor-tooltip {
+      pointer-events: none;
+    }
+    .cursor-tooltip rect {
+      rx: 4;
+      ry: 4;
+    }
+    .histogram-panel {
+      background: #16213e;
+      border-radius: 8px;
+      padding: 20px;
+      margin-top: 24px;
+      width: 100%;
+      max-width: 1224px;
+    }
+    .histogram-panel h2 {
+      font-size: 14px;
+      color: #888;
+      margin-bottom: 12px;
+      text-align: center;
+    }
+    .hist-bar {
+      fill: #4fc3f7;
+      opacity: 0.8;
+    }
+    .hist-bar.in-zone {
+      fill: #66bb6a;
+      opacity: 0.85;
+    }
+    .hist-bar.out-zone {
+      fill: #ef5350;
+      opacity: 0.7;
+    }
+  </style>
+</head>
+<body>
+  <h1>Sampling Accuracy: When Is Enough Enough?</h1>
+  <p class="subtitle">1024 dots (32 × 32) numbered 1–1024. Sample some, compare the sample mean to the true mean. How quickly does accuracy converge?</p>
+
+  <div class="controls">
+    <label>Sample size:</label>
+    <input type="range" id="sample-slider" min="1" max="1024" value="1">
+    <span class="sample-size-display" id="sample-size-label">1 / 1024 (0.1%)</span>
+    <button id="resample-btn">Resample</button>
+    <button id="animate-btn" class="animate-btn">Animate 1 → 1024</button>
+  </div>
+
+  <div class="stats-bar">
+    <div class="stat-box">
+      <div class="stat-label">True Mean</div>
+      <div class="stat-value" id="true-mean">512.5</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Sample Mean</div>
+      <div class="stat-value" id="sample-mean">—</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Accuracy (ratio)</div>
+      <div class="stat-value accuracy" id="accuracy">—</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Error</div>
+      <div class="stat-value" id="error">—</div>
+    </div>
+  </div>
+
+  <div class="panels">
+    <div class="panel">
+      <h2>Population (32 × 32 = 1024) — highlighted = sampled</h2>
+      <div id="dot-grid"></div>
+    </div>
+    <div class="panel">
+      <h2>Accuracy vs. Sample Size</h2>
+      <svg id="accuracy-chart"></svg>
+    </div>
+  </div>
+
+  <div class="histogram-panel">
+    <h2>Distribution of Accuracy (500 trials at current sample size)</h2>
+    <svg id="histogram-chart"></svg>
+  </div>
+
+  <script>
+    const N = 1024;
+    const trueMean = (N + 1) / 2; // 512.5
+    const population = d3.range(1, N + 1);
+
+    // Build 32x32 dot grid
+    const grid = d3.select('#dot-grid');
+    const dots = grid.selectAll('.dot')
+      .data(population)
+      .enter()
+      .append('div')
+      .attr('class', 'dot')
+      .text(d => d);
+
+    // Chart setup — square, matching the dot panel
+    const panelEl = document.querySelector('.panel');
+    const chartMargin = { top: 30, right: 40, bottom: 55, left: 70 };
+    const chartSide = 560;
+    const chartWidth = chartSide - chartMargin.left - chartMargin.right;
+    const chartHeight = chartSide - chartMargin.top - chartMargin.bottom;
+
+    const svg = d3.select('#accuracy-chart')
+      .attr('width', chartSide)
+      .attr('height', chartSide);
+
+    const g = svg.append('g')
+      .attr('transform', `translate(${chartMargin.left},${chartMargin.top})`);
+
+    const x = d3.scaleLinear().domain([0, N]).range([0, chartWidth]);
+    const y = d3.scaleLinear().domain([0.5, 1.5]).range([chartHeight, 0]);
+
+    // Grid lines
+    g.append('g').selectAll('line').data(y.ticks(10))
+      .enter().append('line')
+      .attr('x1', 0).attr('x2', chartWidth)
+      .attr('y1', d => y(d)).attr('y2', d => y(d))
+      .attr('stroke', '#333').attr('stroke-width', 0.5);
+
+    g.append('g').selectAll('line').data(x.ticks(10))
+      .enter().append('line')
+      .attr('y1', 0).attr('y2', chartHeight)
+      .attr('x1', d => x(d)).attr('x2', d => x(d))
+      .attr('stroke', '#333').attr('stroke-width', 0.5);
+
+    // Axes
+    g.append('g')
+      .attr('class', 'axis')
+      .attr('transform', `translate(0,${chartHeight})`)
+      .call(d3.axisBottom(x).ticks(10))
+      .append('text')
+      .attr('x', chartWidth / 2).attr('y', 42)
+      .attr('fill', '#aaa').attr('text-anchor', 'middle').attr('font-size', '13px')
+      .text('Sample Size');
+
+    g.append('g')
+      .attr('class', 'axis')
+      .call(d3.axisLeft(y).ticks(10).tickFormat(d3.format('.2f')))
+      .append('text')
+      .attr('transform', 'rotate(-90)')
+      .attr('x', -chartHeight / 2).attr('y', -50)
+      .attr('fill', '#aaa').attr('text-anchor', 'middle').attr('font-size', '13px')
+      .text('Accuracy (sample mean / true mean)');
+
+    // Perfect accuracy line
+    g.append('line')
+      .attr('x1', 0).attr('x2', chartWidth)
+      .attr('y1', y(1)).attr('y2', y(1))
+      .attr('stroke', '#4fc3f7').attr('stroke-width', 1.5)
+      .attr('stroke-dasharray', '8,5').attr('opacity', 0.7);
+
+    g.append('text')
+      .attr('x', chartWidth - 4).attr('y', y(1) - 8)
+      .attr('fill', '#4fc3f7').attr('text-anchor', 'end').attr('font-size', '12px')
+      .text('Perfect (1.0)');
+
+    // ±5% zone
+    g.append('rect')
+      .attr('x', 0).attr('y', y(1.05))
+      .attr('width', chartWidth).attr('height', y(0.95) - y(1.05))
+      .attr('fill', '#4fc3f7').attr('opacity', 0.06);
+
+    g.append('text')
+      .attr('x', chartWidth - 4).attr('y', y(1.05) - 5)
+      .attr('fill', '#4fc3f7').attr('text-anchor', 'end')
+      .attr('font-size', '11px').attr('opacity', 0.5)
+      .text('±5% zone');
+
+    // Trail lines from animate
+    const trailGroup = g.append('g').attr('class', 'trails');
+
+    // === Interactive cursor ===
+    const cursorGroup = g.append('g');
+
+    const cursorLine = cursorGroup.append('line')
+      .attr('y1', 0).attr('y2', chartHeight)
+      .attr('stroke', '#fff').attr('stroke-width', 1)
+      .attr('stroke-dasharray', '4,3').attr('opacity', 0.4);
+
+    const cursorHLine = cursorGroup.append('line')
+      .attr('x1', 0).attr('x2', chartWidth)
+      .attr('stroke', '#fff').attr('stroke-width', 1)
+      .attr('stroke-dasharray', '4,3').attr('opacity', 0.2);
+
+    const cursorDot = cursorGroup.append('circle')
+      .attr('r', 7).attr('fill', '#fff')
+      .attr('stroke', '#4fc3f7').attr('stroke-width', 2.5);
+
+    // Tooltip
+    const cursorTooltip = cursorGroup.append('g').attr('class', 'cursor-tooltip');
+    const tooltipRect = cursorTooltip.append('rect')
+      .attr('fill', '#0d1b2a').attr('stroke', '#4fc3f7')
+      .attr('stroke-width', 1).attr('opacity', 0.95);
+    const tooltipText1 = cursorTooltip.append('text')
+      .attr('class', 'cursor-label').attr('fill', '#4fc3f7');
+    const tooltipText2 = cursorTooltip.append('text')
+      .attr('class', 'cursor-label').attr('fill', '#fff');
+    const tooltipText3 = cursorTooltip.append('text')
+      .attr('class', 'cursor-label');
+
+    function updateCursor(sampleSize, accuracy) {
+      const cx = x(sampleSize);
+      const cy = y(Math.max(0.5, Math.min(1.5, accuracy)));
+      const error = Math.abs(accuracy - 1) * 100;
+
+      cursorLine.attr('x1', cx).attr('x2', cx);
+      cursorHLine.attr('y1', cy).attr('y2', cy);
+      cursorDot.attr('cx', cx).attr('cy', cy);
+
+      const flipLeft = cx > chartWidth * 0.6;
+      const flipUp = cy > chartHeight * 0.7;
+      const tx = flipLeft ? cx - 165 : cx + 14;
+      const ty = flipUp ? cy - 75 : cy + 10;
+
+      tooltipRect.attr('x', tx - 6).attr('y', ty - 4).attr('width', 158).attr('height', 66);
+      tooltipText1.attr('x', tx).attr('y', ty + 15)
+        .text(`n = ${sampleSize}  (${((sampleSize/N)*100).toFixed(1)}%)`);
+      tooltipText2.attr('x', tx).attr('y', ty + 34)
+        .text(`accuracy: ${accuracy.toFixed(4)}`);
+      tooltipText3.attr('x', tx).attr('y', ty + 53)
+        .attr('fill', error < 1 ? '#66bb6a' : error < 5 ? '#ffa726' : '#ef5350')
+        .text(`error: ${error.toFixed(2)}%`);
+    }
+
+    // Click/drag on chart to change sample size
+    const hoverRect = g.append('rect')
+      .attr('width', chartWidth).attr('height', chartHeight)
+      .attr('fill', 'transparent').style('cursor', 'crosshair');
+
+    let chartDragging = false;
+    hoverRect.on('mouseenter', function() {
+      chartDragging = true;
+      startLiveTrail();
+    });
+    hoverRect.on('mousemove', function(event) {
+      const [mx] = d3.pointer(event);
+      const sampleSize = Math.max(1, Math.min(N, Math.round(x.invert(mx))));
+      slider.node().value = sampleSize;
+      updateSliderLabel(sampleSize);
+      const result = updateViz(sampleSize);
+      if (chartDragging && livePath) addLivePoint(result);
+    });
+    hoverRect.on('mouseleave', function() {
+      chartDragging = false;
+    });
+
+    let trailCount = 0;
+    const maxTrails = 20;
+    const trailColors = d3.schemeTableau10;
+
+    function sample(n) {
+      const shuffled = d3.shuffle(population.slice());
+      return shuffled.slice(0, n);
+    }
+
+    function updateViz(sampleSize) {
+      const sampled = sample(sampleSize);
+      const sampledSet = new Set(sampled);
+      const sampleMean = d3.mean(sampled);
+      const accuracy = sampleMean / trueMean;
+      const error = Math.abs(accuracy - 1) * 100;
+
+      dots.classed('sampled', d => sampledSet.has(d));
+
+      d3.select('#sample-mean').text(sampleMean.toFixed(1));
+      const accEl = d3.select('#accuracy');
+      accEl.text(accuracy.toFixed(4));
+      accEl.style('color', error < 1 ? '#66bb6a' : error < 5 ? '#ffa726' : '#ef5350');
+      d3.select('#error').text(error.toFixed(2) + '%');
+
+      updateCursor(sampleSize, accuracy);
+
+      return { sampleSize, accuracy };
+    }
+
+    function updateSliderLabel(val) {
+      const pct = ((val / N) * 100).toFixed(1);
+      d3.select('#sample-size-label').text(`${val} / ${N} (${pct}%)`);
+    }
+
+    // === Live curve that builds as you drag ===
+    const liveLine = d3.line()
+      .x(d => x(d.sampleSize))
+      .y(d => y(d.accuracy))
+      .curve(d3.curveMonotoneX);
+
+    let livePoints = [];
+    let livePath = null;
+    let liveColor = null;
+    let dragging = false;
+
+    function startLiveTrail() {
+      liveColor = trailColors[trailCount % trailColors.length];
+      trailCount++;
+      livePoints = [];
+      livePath = trailGroup.append('path')
+        .attr('fill', 'none')
+        .attr('stroke', liveColor)
+        .attr('stroke-width', 2.5)
+        .attr('opacity', 0.85);
+    }
+
+    function addLivePoint(result) {
+      // Insert in sorted order by sampleSize, replacing if same size
+      const idx = livePoints.findIndex(p => p.sampleSize >= result.sampleSize);
+      if (idx >= 0 && livePoints[idx].sampleSize === result.sampleSize) {
+        livePoints[idx] = result;
+      } else if (idx >= 0) {
+        livePoints.splice(idx, 0, result);
+      } else {
+        livePoints.push(result);
+      }
+      if (livePath) livePath.datum(livePoints).attr('d', liveLine);
+    }
+
+    const slider = d3.select('#sample-slider');
+
+    slider.on('mousedown pointerdown', function() {
+      dragging = true;
+      startLiveTrail();
+    });
+
+    slider.on('input', function () {
+      const val = +this.value;
+      updateSliderLabel(val);
+      const result = updateViz(val);
+      if (dragging && livePath) addLivePoint(result);
+    });
+
+    slider.on('mouseup pointerup', function() {
+      dragging = false;
+    });
+
+    d3.select('#resample-btn').on('click', () => {
+      updateViz(+slider.node().value);
+    });
+
+    // Animate
+    let animating = false;
+    d3.select('#animate-btn').on('click', async function () {
+      if (animating) return;
+      animating = true;
+      this.textContent = 'Running...';
+
+      const color = trailColors[trailCount % trailColors.length];
+      trailCount++;
+
+      const points = [];
+      const steps = [];
+      for (let i = 1; i <= 10; i++) steps.push(i);
+      for (let i = 15; i <= 50; i += 5) steps.push(i);
+      for (let i = 60; i <= 200; i += 10) steps.push(i);
+      for (let i = 225; i <= 500; i += 25) steps.push(i);
+      for (let i = 550; i <= 1024; i += 50) steps.push(i);
+      if (steps[steps.length - 1] !== 1024) steps.push(1024);
+
+      const line = d3.line()
+        .x(d => x(d.sampleSize))
+        .y(d => y(d.accuracy))
+        .curve(d3.curveMonotoneX);
+
+      const path = trailGroup.append('path')
+        .attr('fill', 'none')
+        .attr('stroke', color)
+        .attr('stroke-width', 2.5)
+        .attr('opacity', 0.85);
+
+      for (const size of steps) {
+        slider.node().value = size;
+        updateSliderLabel(size);
+        const result = updateViz(size);
+        points.push(result);
+        path.datum(points).attr('d', line);
+        await new Promise(r => setTimeout(r, 30));
+      }
+
+      const last = points[points.length - 1];
+      trailGroup.append('circle')
+        .attr('cx', x(last.sampleSize))
+        .attr('cy', y(last.accuracy))
+        .attr('r', 4).attr('fill', color);
+
+      // Threshold detection
+      let threshold = null;
+      for (let i = 0; i < points.length; i++) {
+        if (points.slice(i).every(p => Math.abs(p.accuracy - 1) < 0.05)) {
+          threshold = points[i].sampleSize;
+          break;
+        }
+      }
+
+      if (threshold && trailCount <= 5) {
+        trailGroup.append('line')
+          .attr('x1', x(threshold)).attr('x2', x(threshold))
+          .attr('y1', 0).attr('y2', chartHeight)
+          .attr('stroke', color).attr('stroke-width', 1)
+          .attr('stroke-dasharray', '4,4').attr('opacity', 0.5);
+
+        trailGroup.append('text')
+          .attr('class', 'threshold-label')
+          .attr('x', x(threshold) + 6)
+          .attr('y', 16 + ((trailCount - 1) % 5) * 18)
+          .attr('fill', color).attr('font-size', '12px')
+          .text(`≤5% error @ n=${threshold}`);
+      }
+
+      const trails = trailGroup.selectAll('path').nodes();
+      if (trails.length > maxTrails) d3.select(trails[0]).remove();
+
+      this.textContent = 'Animate 1 → 1024';
+      animating = false;
+    });
+
+    // === Histogram ===
+    const histMargin = { top: 20, right: 30, bottom: 50, left: 60 };
+    const histFullWidth = 1184;
+    const histFullHeight = 250;
+    const histW = histFullWidth - histMargin.left - histMargin.right;
+    const histH = histFullHeight - histMargin.top - histMargin.bottom;
+
+    const histSvg = d3.select('#histogram-chart')
+      .attr('width', histFullWidth)
+      .attr('height', histFullHeight);
+
+    const histG = histSvg.append('g')
+      .attr('transform', `translate(${histMargin.left},${histMargin.top})`);
+
+    const histX = d3.scaleLinear().domain([0.5, 1.5]).range([0, histW]);
+    const histY = d3.scaleLinear().range([histH, 0]);
+
+    // Perfect line
+    histG.append('line')
+      .attr('x1', histX(1)).attr('x2', histX(1))
+      .attr('y1', 0).attr('y2', histH)
+      .attr('stroke', '#4fc3f7').attr('stroke-width', 1.5)
+      .attr('stroke-dasharray', '6,4').attr('opacity', 0.6);
+
+    // ±5% zone
+    histG.append('rect')
+      .attr('x', histX(0.95)).attr('y', 0)
+      .attr('width', histX(1.05) - histX(0.95)).attr('height', histH)
+      .attr('fill', '#4fc3f7').attr('opacity', 0.05);
+
+    const histBarsG = histG.append('g');
+
+    const histXAxis = histG.append('g')
+      .attr('class', 'axis')
+      .attr('transform', `translate(0,${histH})`);
+
+    histG.append('text')
+      .attr('x', histW / 2).attr('y', histH + 40)
+      .attr('fill', '#aaa').attr('text-anchor', 'middle').attr('font-size', '13px')
+      .text('Accuracy (sample mean / true mean)');
+
+    const histYAxis = histG.append('g').attr('class', 'axis');
+
+    const histStatsText = histG.append('text')
+      .attr('x', histW - 4).attr('y', 16)
+      .attr('fill', '#aaa').attr('text-anchor', 'end').attr('font-size', '12px');
+
+    // Current value marker
+    const histCursorLine = histG.append('line')
+      .attr('y1', 0).attr('y2', histH)
+      .attr('stroke', '#fff').attr('stroke-width', 2)
+      .attr('opacity', 0.8);
+
+    const HIST_TRIALS = 500;
+    const HIST_BINS = 40;
+
+    function updateHistogram(sampleSize, currentAccuracy) {
+      // Run 500 trials
+      const accuracies = [];
+      for (let t = 0; t < HIST_TRIALS; t++) {
+        const s = sample(sampleSize);
+        accuracies.push(d3.mean(s) / trueMean);
+      }
+
+      const histogram = d3.histogram()
+        .domain([0.5, 1.5])
+        .thresholds(HIST_BINS);
+
+      const bins = histogram(accuracies);
+
+      histY.domain([0, d3.max(bins, d => d.length)]);
+
+      histXAxis.call(d3.axisBottom(histX).ticks(20).tickFormat(d3.format('.2f')));
+      histYAxis.call(d3.axisLeft(histY).ticks(5));
+
+      const bars = histBarsG.selectAll('rect').data(bins);
+
+      bars.enter().append('rect')
+        .merge(bars)
+        .attr('x', d => histX(d.x0) + 1)
+        .attr('y', d => histY(d.length))
+        .attr('width', d => Math.max(0, histX(d.x1) - histX(d.x0) - 1))
+        .attr('height', d => histH - histY(d.length))
+        .attr('class', d => {
+          const mid = (d.x0 + d.x1) / 2;
+          return Math.abs(mid - 1) < 0.05 ? 'hist-bar in-zone' : 'hist-bar out-zone';
+        });
+
+      bars.exit().remove();
+
+      // Stats
+      const withinFive = accuracies.filter(a => Math.abs(a - 1) < 0.05).length;
+      const pct = ((withinFive / HIST_TRIALS) * 100).toFixed(1);
+      const stdDev = d3.deviation(accuracies);
+      histStatsText.text(`${pct}% within ±5%  |  std dev: ${stdDev ? stdDev.toFixed(4) : '—'}`);
+
+      // Current accuracy marker
+      histCursorLine
+        .attr('x1', histX(Math.max(0.5, Math.min(1.5, currentAccuracy))))
+        .attr('x2', histX(Math.max(0.5, Math.min(1.5, currentAccuracy))));
+    }
+
+    // Debounced histogram update (don't run 500 trials on every pixel of slider drag)
+    let histTimer = null;
+    const _origUpdateViz = updateViz;
+    updateViz = function(sampleSize) {
+      const result = _origUpdateViz(sampleSize);
+      // Update cursor position immediately
+      histCursorLine
+        .attr('x1', histX(Math.max(0.5, Math.min(1.5, result.accuracy))))
+        .attr('x2', histX(Math.max(0.5, Math.min(1.5, result.accuracy))));
+      // Debounce the expensive histogram recalculation
+      clearTimeout(histTimer);
+      histTimer = setTimeout(() => updateHistogram(sampleSize, result.accuracy), 150);
+      return result;
+    };
+
+    // Initial render
+    updateViz(1);
+  </script>
+</body>
+</html>
